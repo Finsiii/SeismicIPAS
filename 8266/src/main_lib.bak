@@ -1,0 +1,85 @@
+#include <Arduino.h>
+#include <Wire.h>
+#include <MPU9250_WE.h>
+
+// PIN MAPPING (ESP8266 NodeMCU)
+#define SCL_PIN 5  // D1
+#define SDA_PIN 4  // D2
+#define BUZZER_PIN 14 // D5
+
+#define MPU_ADDR 0x68
+
+MPU9250_WE imu = MPU9250_WE(MPU_ADDR);
+
+void setup() {
+  Serial.begin(115200);
+  while(!Serial); // Wait for serial
+  delay(1000);
+  Serial.println("\n=== DIAGNOSTIC TEST START ===");
+
+  // 1. TEST BUZZER
+  Serial.println("Testing Buzzer on Pin D5 (GPIO 14)...");
+  pinMode(BUZZER_PIN, OUTPUT);
+  
+  // Test Active HIGH
+  Serial.println(" -> BEEP HIGH (500ms)");
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(500);
+  digitalWrite(BUZZER_PIN, LOW);
+  delay(500);
+
+  // Test Active LOW (in case inverted)
+  Serial.println(" -> BEEP LOW (500ms)");
+  digitalWrite(BUZZER_PIN, LOW);
+  delay(500);
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(500);
+  
+  // Matikan (assume active HIGH for now)
+  digitalWrite(BUZZER_PIN, LOW);
+
+  // 2. TEST I2C / SENSOR
+  Serial.println("Initializing I2C (SDA=D2, SCL=D1)...");
+  Wire.begin(); // Default ESP8266 pins
+  Wire.setClock(400000);
+
+  if(!imu.init()){
+    Serial.println("❌ MPU9250 ERROR! Sensor tidak terdeteksi.");
+    Serial.println("   Cek kabel: VCC->3V3, GND->G, SDA->D2, SCL->D1");
+  } else {
+    Serial.println("✅ MPU9250 CONNECTED!");
+    
+    // Calibrate (optional, basic)
+    Serial.println("Calibration...");
+    delay(1000);
+    imu.autoOffsets();
+    Serial.println("Done.");
+    
+    imu.setAccRange(MPU9250_ACC_RANGE_2G);
+    imu.enableAccDLPF(true);
+    imu.setAccDLPF(MPU9250_DLPF_6);
+  }
+}
+
+void loop() {
+  // Read Data
+  xyzFloat acc = imu.getGValues();
+  float temp = imu.getTemperature();
+  float mag = sqrt(acc.x*acc.x + acc.y*acc.y + acc.z*acc.z);
+
+  Serial.print("AX: "); Serial.print(acc.x);
+  Serial.print(" | AY: "); Serial.print(acc.y);
+  Serial.print(" | AZ: "); Serial.print(acc.z);
+  Serial.print(" | MAG: "); Serial.print(mag);
+  Serial.print(" | Temp: "); Serial.println(temp);
+
+  // Kalo sensor error (0 semua), buzzer bunyi putus-putus
+  if (mag == 0) {
+      Serial.println("⚠️ DATA KOSONG (0.00) - Cek Kabel!");
+      digitalWrite(BUZZER_PIN, HIGH);
+      delay(100);
+      digitalWrite(BUZZER_PIN, LOW);
+  }
+
+  delay(500);
+}

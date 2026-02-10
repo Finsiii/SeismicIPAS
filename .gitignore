@@ -1,0 +1,32 @@
+# === PlatformIO ===
+.pio/
+.vscode/
+
+# === Node / NPM ===
+node_modules/
+
+# === Frontend Build ===
+frontend-react/dist/
+
+# === Backend ===
+backend/history.db
+
+# === OS ===
+.DS_Store
+Thumbs.db
+
+# === Env / Secrets ===
+.env
+.env.local
+
+# === Logs ===
+*.log
+npm-debug.log*
+
+# === IDE ===
+.idea/
+*.swp
+*.swo
+
+venv
+.venv

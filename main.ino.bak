@@ -1,0 +1,167 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h> // Add Secure Client
+
+// --- Configuration ---
+const char* ssid = "finnsyde";         
+const char* password = "pinoahay"; 
+const char* serverUrl = "https://ipas.zerobits.tech/api/data"; 
+
+const int BUZZER_PIN = 23; 
+bool alarmOn = false;
+
+// Dummy data config
+int dummyVibration = 0;
+int dummyThreshold = 350;
+float dummyMagnitude = 0.0;
+bool manualOverride = false; // Flag for manual control
+unsigned long lastSend = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  Serial.println("\n--- Seismic Watch Client ---");
+  
+  // Explicitly set mode and CLEANUP
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(true, true); // Erase saved config
+  delay(1000); // Give it time to reset
+  WiFi.setHostname("SeismicWatch");
+
+  Serial.printf("Connecting to SSID: %s\n", ssid);
+  WiFi.begin(ssid, password);
+
+  // Tunggu up to 20 detik
+  int attempts = 0;
+  while (WiFi.status() != WL_CONNECTED && attempts < 40) {
+    delay(500);
+    Serial.print(".");
+    attempts++;
+  }
+  
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n✅ WiFi Connected!");
+    Serial.print("IP: ");
+    Serial.println(WiFi.localIP());
+    Serial.print("RSSI: ");
+    Serial.println(WiFi.RSSI());
+  } else {
+    Serial.println("\n❌ WiFi Failed!");
+    Serial.print("Error Status: ");
+    Serial.println(WiFi.status()); 
+    Serial.println("Hints: 6=Disconnected, 1=No SSID, 4=Connect Failed");
+    Serial.println("Please check SSID/Password again.");
+  }
+}
+
+void buzzerOn() {
+  alarmOn = true;
+  digitalWrite(BUZZER_PIN, HIGH);
+}
+
+void buzzerOff() {
+  alarmOn = false;
+  digitalWrite(BUZZER_PIN, LOW);
+}
+
+String getLevel(int vib, int thr) {
+  if (vib > thr) return "bad";
+  if (vib > thr * 0.7) return "warn";
+  return "good";
+}
+
+void handleSerialCommands() {
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    cmd.toLowerCase();
+
+    if (cmd == "alarm on") {
+      buzzerOn();
+      Serial.println("OK: alarm ON");
+    } else if (cmd == "alarm off") {
+      buzzerOff();
+      Serial.println("OK: alarm OFF");
+    } else if (cmd.startsWith("thr ")) {
+      dummyThreshold = cmd.substring(4).toInt();
+      Serial.print("OK: threshold = ");
+      Serial.println(dummyThreshold);
+    } else if (cmd.startsWith("vib ")) {
+      // Manual vibration control
+      manualOverride = true;
+      dummyVibration = cmd.substring(4).toInt();
+      dummyMagnitude = (dummyVibration / 1023.0) * 9.0;
+      Serial.print("OK: Manual VIB set to ");
+      Serial.println(dummyVibration);
+    } else if (cmd == "auto") {
+      manualOverride = false;
+      Serial.println("OK: Automatic Mode");
+    } else if (cmd == "status") {
+      Serial.print("vib="); Serial.print(dummyVibration);
+      Serial.print(" thr="); Serial.print(dummyThreshold);
+      Serial.print(" alarm="); Serial.println(alarmOn ? "ON" : "OFF");
+      Serial.print(" mode="); Serial.println(manualOverride ? "MANUAL" : "AUTO");
+    }
+  }
+}
+
+void updateDummy() {
+  if (manualOverride) return; // Skip logic if manual mode
+
+  // Simulate vibration
+  if (alarmOn) {
+    dummyVibration = random(400, 800);
+  } else {
+    dummyVibration = random(50, 200);
+    if (random(100) < 5) dummyVibration = random(300, 500); // Random spike
+  }
+  dummyMagnitude = (dummyVibration / 1023.0) * 9.0;
+}
+
+void sendData() {
+  if (WiFi.status() == WL_CONNECTED) {
+    WiFiClientSecure client;
+    client.setInsecure(); // Bypass SSL certificate check (easier for HTTPS)
+    
+    HTTPClient http;
+    // Require WiFiClientSecure for HTTPS
+    if (http.begin(client, serverUrl)) {
+      http.addHeader("Content-Type", "application/json");
+
+      String level = getLevel(dummyVibration, dummyThreshold);
+      String message = (level == "bad") ? "Bahaya! Gempa terdeteksi." :
+                      (level == "warn") ? "Waspada getaran tinggi." : "Aman.";
+
+      String json = "{";
+      json += "\"vibration\":" + String(dummyVibration) + ",";
+      json += "\"threshold\":" + String(dummyThreshold) + ",";
+      json += "\"magnitude\":" + String(dummyMagnitude, 1) + ",";
+      json += "\"level\":\"" + level + "\",";
+      json += "\"message\":\"" + message + "\",";
+      json += "\"alarm\":" + String(alarmOn ? "true" : "false") + ",";
+      json += "\"uptime_s\":" + String(millis() / 1000);
+      json += "}";
+
+      int httpCode = http.POST(json);
+      
+      if (httpCode <= 0) {
+        Serial.printf("[HTTP] POST... failed, error: %s\n", http.errorToString(httpCode).c_str());
+      }
+      http.end();
+    } else {
+      Serial.println("[HTTP] Unable to connect");
+    }
+  }
+}
+
+void loop() {
+  handleSerialCommands();
+  
+  if (millis() - lastSend > 1000) {
+    updateDummy();
+    sendData();
+    lastSend = millis();
+  }
+}
